@@ -1,0 +1,14 @@
+# Makes this repo a Zephyr module in addition to being the application.
+#
+# - build.cmake / build.kconfig point at the out-of-tree driver tree under
+#   drivers/, which is add_subdirectory'd into every build.
+# - settings.dts_root  lets Zephyr find dts/bindings/ here.
+# - settings.board_root also lets Zephyr find boards/ here. The app
+#   CMakeLists.txt still appends BOARD_ROOT too; either alone is enough.
+name: sensor-box
+build:
+  cmake: drivers
+  kconfig: drivers/Kconfig
+  settings:
+    dts_root: .
+    board_root: .
