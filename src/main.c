@@ -111,17 +111,17 @@ static void feed_sgp30_humidity(double ah_g_m3)
  * density (about 1.4 % per 10 hPa). Only sent when the whole-hPa value
  * changes.
  */
+static int32_t scd4x_pressure_sent;	/* 0 = send again (e.g. after a restart) */
+
 static void feed_scd4x_pressure(double press_hpa)
 {
-	static int32_t sent;
-
 	if (scd4x == NULL || !device_is_ready(scd4x)) {
 		return;
 	}
 
 	int32_t hpa = (int32_t)lround(press_hpa);
 
-	if (hpa == sent || hpa < 700 || hpa > 1200) {
+	if (hpa == scd4x_pressure_sent || hpa < 700 || hpa > 1200) {
 		return;
 	}
 
@@ -129,7 +129,7 @@ static void feed_scd4x_pressure(double press_hpa)
 
 	if (sensor_attr_set(scd4x, SENSOR_CHAN_ALL,
 			    (enum sensor_attribute)SENSOR_ATTR_SCD4X_AMBIENT_PRESSURE, &v) == 0) {
-		sent = hpa;
+		scd4x_pressure_sent = hpa;
 	}
 }
 
@@ -155,6 +155,23 @@ static void scd4x_disable_asc(void)
 	} else {
 		LOG_WRN("scd4x: failed to turn automatic self-calibration off");
 	}
+}
+
+/*
+ * The SCD-4x can fall silent without any error: after a supply dip it sits
+ * idle (reads 0 ppm), or it delivers one sample and then no more, and the
+ * driver quietly keeps returning the last value. Real readings jitter by a
+ * few ppm every 5 s, so the same value for SCD4X_STALE_REPORTS reports in a
+ * row (~2 min) means it has stopped measuring. Setting an attribute makes the
+ * driver stop and restart periodic measurement, and ASC and the ambient
+ * pressure are lost with the sensor's state, so redo both.
+ */
+#define SCD4X_STALE_REPORTS 24U
+
+static void scd4x_restart(void)
+{
+	scd4x_pressure_sent = 0;
+	scd4x_disable_asc();
 }
 
 static void report_bme280(struct readings *r)
@@ -353,6 +370,25 @@ static void report_scd4x(struct readings *r)
 	struct sensor_value co2;
 
 	sensor_channel_get(scd4x, SENSOR_CHAN_CO2, &co2);
+
+	static int32_t last_ppm = -1;
+	static uint32_t same_count;
+
+	if (co2.val1 == last_ppm) {
+		same_count++;
+	} else {
+		last_ppm = co2.val1;
+		same_count = 0;
+	}
+	if (same_count >= SCD4X_STALE_REPORTS) {
+		LOG_WRN("scd4x: stuck at %d ppm for %u reports, restarting it",
+			co2.val1, same_count);
+		same_count = 0;
+		scd4x_restart();
+		r->co2_warming = true;	/* don't show or log the stale value */
+		return;
+	}
+
 	if (co2.val1 == 0) {
 		/* Nothing measured yet (the first takes 5 s). */
 		LOG_INF("scd4x: warming up");
