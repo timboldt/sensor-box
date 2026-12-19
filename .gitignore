@@ -2,7 +2,7 @@
 
 # West workspace — fetched by `west update`, not part of this repo.
 /.west/
-/zephyr/
+#/zephyr/
 /modules/
 /bootloader/
 /tools/
